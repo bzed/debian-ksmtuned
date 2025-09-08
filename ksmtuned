@@ -5,22 +5,32 @@
 #
 # Author:      Dan Kenigsberg <danken@redhat.com>
 #
-# ksmtuned - a simple script that controls whether (and with what vigor) ksm
+# ksmtuned - a simple script that controls whether (and with what vigor) ksmd
 # should search for duplicated pages.
 #
-# Starts ksm when memory committed to (for example qemu) processes
-# exceeds a threshold, and make ksm work harder and harder until
+# Starts ksmd when memory committed to (for example qemu) processes
+# exceeds a threshold, and make ksmd work harder and harder until
 # memory load falls below that threshold.
 #
-# Send SIGUSR1 to this process right after a new qemu process is started, or
-# following its death, to retune ksm accordingly
+# Send SIGUSR1 to this process right after a new memory-hungry process
+# is started, or following its death, to retune ksmd accordingly
+#
+# Send SIGUSR1 to this process to have it restore its parameters
+# from /etc/ksmtuned.conf (or default values)
 #
 # Needs testing and ironing. contact danken@redhat.com if something breaks.
 
-# Slightly updated by Nat Makarevitch (2025)
+# Updated by Nat Makarevitch (2025)
 
 DEBUG=1
 LOGFILE=/var/log/ksmtuned.log
+
+check_installed() {
+    if [[ ! -x "$(command -v "$1")" ]]; then
+				echo >&2 "Please install '$1'"
+				exit 4
+		fi
+}
 
 debug() {
     if [[ -n "$DEBUG" ]]; then
@@ -47,7 +57,7 @@ setup() {
 
     KSM_NPAGES_MIN=${KSM_NPAGES_MIN:-64}
     KSM_NPAGES_MAX=${KSM_NPAGES_MAX:-1250}
-    # millisecond sleep between ksm scans for 16GB server. Smaller servers sleep
+    # millisecond sleep between ksmd scans for 16GB server. Smaller servers sleep
     # more, bigger sleep less.
     KSM_SLEEP_MSEC=${KSM_SLEEP_MSEC:-10}
 
@@ -137,9 +147,20 @@ adjust () {
     return 0
 }
 
+check_profit() {
+		gp=$(cat /sys/kernel/mm/ksm/general_profit)
+		((gp >= 0)) && return 0
+		logger -t ksmtuned -p daemon.notice "general_profit: $gp"
+		return 1
+}
+
 function nothing () {
     :
 }
+
+check_installed pgrep
+check_installed awk
+check_installed logged
 
 setup
 
@@ -151,6 +172,11 @@ loop () {
         sleep "$KSM_MONITOR_INTERVAL" &
         wait $!
         adjust
+				((iter++))
+				if ((iter % 10 == 0)); then
+						check_profit
+						updDKR
+				fi
     done
 }
 
