@@ -17,14 +17,21 @@
 #
 # needs testing and ironing. contact danken@redhat.com if something breaks.
 
-if [ -f /etc/ksmtuned.conf ]; then
+# Slightly updated by Nat Makarevitch (2025)
+
+LANG=C
+
+if [[ -f /etc/ksmtuned.conf ]]; then
     . /etc/ksmtuned.conf
 fi
 
+DEBUG=1
+LOGFILE=/var/log/ksmtuned.log
+
 debug() {
-    if [ -n "$DEBUG" ]; then
-        s="`/bin/date`: $*"
-        [ -n "$LOGFILE" ] && echo "$s" >> "$LOGFILE" || echo "$s"
+    if [[ -n "$DEBUG" ]]; then
+        s="$(date "+%F%Z %T"): $*"
+        [[ -n "$LOGFILE" ]] && echo "$s" >> "$LOGFILE" || echo "$s"
     fi
 }
 
@@ -35,25 +42,25 @@ KSM_NPAGES_DECAY=${KSM_NPAGES_DECAY:--50}
 
 KSM_NPAGES_MIN=${KSM_NPAGES_MIN:-64}
 KSM_NPAGES_MAX=${KSM_NPAGES_MAX:-1250}
-# millisecond sleep between ksm scans for 16Gb server. Smaller servers sleep
+# millisecond sleep between ksm scans for 16GB server. Smaller servers sleep
 # more, bigger sleep less.
 KSM_SLEEP_MSEC=${KSM_SLEEP_MSEC:-10}
 
 KSM_THRES_COEF=${KSM_THRES_COEF:-20}
 KSM_THRES_CONST=${KSM_THRES_CONST:-2048}
 
-total=`awk '/^MemTotal:/ {print $2}' /proc/meminfo`
-debug total $total
+total=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+debug total "$total"
 
 npages=0
-sleep=$[KSM_SLEEP_MSEC * 16 * 1024 * 1024 / total]
-[ $sleep -le 10 ] && sleep=10
-debug sleep $sleep
-thres=$[total * KSM_THRES_COEF / 100]
-if [ $KSM_THRES_CONST -gt $thres ]; then
+sleep=$((KSM_SLEEP_MSEC * 16 * 1024 * 1024 / total))
+[[ $sleep -le 10 ]] && sleep=10
+debug sleep "$sleep"
+thres=$((total * KSM_THRES_COEF / 100))
+if [[ $KSM_THRES_CONST -gt $thres ]]; then
     thres=$KSM_THRES_CONST
 fi
-debug thres $thres
+debug thres "$thres"
 
 KSMCTL () {
     case x$1 in
@@ -61,8 +68,8 @@ KSMCTL () {
             echo 0 > /sys/kernel/mm/ksm/run
             ;;
         xstart)
-            echo $2 > /sys/kernel/mm/ksm/pages_to_scan
-            echo $3 > /sys/kernel/mm/ksm/sleep_millisecs
+            echo "$2" > /sys/kernel/mm/ksm/pages_to_scan
+            echo "$3" > /sys/kernel/mm/ksm/sleep_millisecs
             echo 1 > /sys/kernel/mm/ksm/run
             ;;
     esac
@@ -71,7 +78,7 @@ KSMCTL () {
 committed_memory () {
     local pidlist
     pidlist=$(pgrep -f -d ' ' '^qemu-system.*-enable-kvm')
-    if [ -n "$pidlist" ]; then
+    if [[ -n "$pidlist" ]]; then
         ps -p "$pidlist" -o rsz=
     fi | awk '{ sum += $1 }; END { print 0+sum }'
 }
@@ -84,36 +91,36 @@ free_memory () {
 increase_npages() {
     local delta
     delta=${1:-0}
-    npages=$[npages + delta]
-    if [ $npages -lt $KSM_NPAGES_MIN ]; then
+    npages=$((npages + delta))
+    if [[ $npages -lt $KSM_NPAGES_MIN ]]; then
         npages=$KSM_NPAGES_MIN
-    elif [ $npages -gt $KSM_NPAGES_MAX ]; then
+    elif [[ $npages -gt $KSM_NPAGES_MAX ]]; then
         npages=$KSM_NPAGES_MAX
     fi
-    echo $npages
+    echo "$npages"
 }
 
 
 adjust () {
     local free committed
-    free=`free_memory`
-    committed=`committed_memory`
-    debug committed $committed free $free
-    if [ $[committed + thres] -lt $total -a $free -gt $thres ]; then
+    free=$(free_memory)
+    committed=$(committed_memory)
+    debug committed committed free "$free"
+    if [[ $((committed + thres)) -lt $total && $free -gt $thres ]]; then
         KSMCTL stop
-        debug "$[committed + thres] < $total and free > $thres, stop ksm"
+        debug "$((committed + thres)) < $total and free > $thres, stop ksm"
         return 1
     fi
-    debug "$[committed + thres] > $total, start ksm"
-    if [ $free -lt $thres ]; then
-        npages=`increase_npages $KSM_NPAGES_BOOST`
+    debug "$((committed + thres)) > $total, start ksm"
+    if [[ $free -lt $thres ]]; then
+        npages=$(increase_npages "$KSM_NPAGES_BOOST")
         debug "$free < $thres, boost"
     else
-        npages=`increase_npages $KSM_NPAGES_DECAY`
+        npages=$(increase_npages "$KSM_NPAGES_DECAY")
         debug "$free > $thres, decay"
     fi
-    KSMCTL start $npages $sleep
-    debug "KSMCTL start $npages $sleep"
+    KSMCTL start "$npages" "$sleep"
+    debug KSMCTL start "$npages" "$sleep"
     return 0
 }
 
@@ -125,7 +132,7 @@ loop () {
     trap nothing SIGUSR1
     while true
     do
-        sleep $KSM_MONITOR_INTERVAL &
+        sleep "$KSM_MONITOR_INTERVAL" &
         wait $!
         adjust
     done
