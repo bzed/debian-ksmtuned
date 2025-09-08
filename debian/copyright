@@ -1,4 +1,4 @@
-Upstream sources: https://git.centos.org/summary/rpms!qemu-kvm
+Upstream sources: https://git.centos.org/ksmtuned/
 
 ksmtuned:
   Copyright 2009 Red Hat, Inc. and/or its affiliates.
