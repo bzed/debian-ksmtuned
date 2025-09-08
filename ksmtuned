@@ -160,7 +160,7 @@ function nothing () {
 
 check_installed pgrep
 check_installed awk
-check_installed logged
+check_installed logger
 
 setup
 
