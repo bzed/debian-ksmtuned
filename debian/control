@@ -11,8 +11,8 @@ Vcs-Git: https://github.com/bzed/debian-ksmtuned.git
 Package: ksmtuned
 Architecture: any
 Multi-Arch: foreign
-Depends: ${misc:Depends}, ${shlibs:Depends}
-Recommends: qemu-kvm
+Depends: ${misc:Depends}, ${shlibs:Depends}, procps, awk, logger
+Enhances: qemu-kvm
 Description: enables and tunes Kernel Samepage Merging
  This package ships the ksm and ksmtuned services to control
  Kernel Samepage Merging. KSM is a memory-saving de-duplication
