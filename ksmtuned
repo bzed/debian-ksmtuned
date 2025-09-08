@@ -104,7 +104,7 @@ committed_memory () {
     pidlist=$(pgrep -f -d ' ' '^qemu-system.*-enable-kvm')
     if [[ -n "$pidlist" ]]; then
         ps -p "$pidlist" -o rsz=
-    fi | awk '{ sum += $1 }; END { print 0+sum }'
+		fi | awk '{ sum += $1 }; END { printf "%d\n", 0+sum }'
 }
 
 free_memory () {
