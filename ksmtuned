@@ -8,22 +8,16 @@
 # ksmtuned - a simple script that controls whether (and with what vigor) ksm
 # should search for duplicated pages.
 #
-# starts ksm when memory commited to qemu processes exceeds a threshold, and
-# make ksm work harder and harder untill memory load falls below that
-# threshold.
+# Starts ksm when memory committed to (for example qemu) processes
+# exceeds a threshold, and make ksm work harder and harder until
+# memory load falls below that threshold.
 #
-# send SIGUSR1 to this process right after a new qemu process is started, or
+# Send SIGUSR1 to this process right after a new qemu process is started, or
 # following its death, to retune ksm accordingly
 #
-# needs testing and ironing. contact danken@redhat.com if something breaks.
+# Needs testing and ironing. contact danken@redhat.com if something breaks.
 
 # Slightly updated by Nat Makarevitch (2025)
-
-LANG=C
-
-if [[ -f /etc/ksmtuned.conf ]]; then
-    . /etc/ksmtuned.conf
-fi
 
 DEBUG=1
 LOGFILE=/var/log/ksmtuned.log
@@ -35,42 +29,62 @@ debug() {
     fi
 }
 
+updDKR() {
+    DOESKSMRUN=$(cat /sys/kernel/mm/ksm/run)
+}
 
-KSM_MONITOR_INTERVAL=${KSM_MONITOR_INTERVAL:-60}
-KSM_NPAGES_BOOST=${KSM_NPAGES_BOOST:-300}
-KSM_NPAGES_DECAY=${KSM_NPAGES_DECAY:--50}
+setup() {
+    unset KSM_MONITOR_INTERVAL KSM_NPAGES_BOOST KSM_NPAGES_DECAY KSM_NPAGES_MIN \
+					KSM_NPAGES_MAX KSM_SLEEP_MSEC KSM_THRES_COEF KSM_THRES_CONST
+		
+    if [[ -f /etc/ksmtuned.conf ]]; then
+        . /etc/ksmtuned.conf
+    fi
 
-KSM_NPAGES_MIN=${KSM_NPAGES_MIN:-64}
-KSM_NPAGES_MAX=${KSM_NPAGES_MAX:-1250}
-# millisecond sleep between ksm scans for 16GB server. Smaller servers sleep
-# more, bigger sleep less.
-KSM_SLEEP_MSEC=${KSM_SLEEP_MSEC:-10}
+    KSM_MONITOR_INTERVAL=${KSM_MONITOR_INTERVAL:-60}
+    KSM_NPAGES_BOOST=${KSM_NPAGES_BOOST:-300}
+    KSM_NPAGES_DECAY=${KSM_NPAGES_DECAY:--50}
 
-KSM_THRES_COEF=${KSM_THRES_COEF:-20}
-KSM_THRES_CONST=${KSM_THRES_CONST:-2048}
+    KSM_NPAGES_MIN=${KSM_NPAGES_MIN:-64}
+    KSM_NPAGES_MAX=${KSM_NPAGES_MAX:-1250}
+    # millisecond sleep between ksm scans for 16GB server. Smaller servers sleep
+    # more, bigger sleep less.
+    KSM_SLEEP_MSEC=${KSM_SLEEP_MSEC:-10}
 
-total=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
-debug total "$total"
+    KSM_THRES_COEF=${KSM_THRES_COEF:-20}
+    KSM_THRES_CONST=${KSM_THRES_CONST:-2048}
 
-npages=0
-sleep=$((KSM_SLEEP_MSEC * 16 * 1024 * 1024 / total))
-[[ $sleep -le 10 ]] && sleep=10
-debug sleep "$sleep"
-thres=$((total * KSM_THRES_COEF / 100))
-if [[ $KSM_THRES_CONST -gt $thres ]]; then
-    thres=$KSM_THRES_CONST
-fi
-debug thres "$thres"
+    total=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+    debug total "$total"
+
+    npages=0
+    sleep=$((KSM_SLEEP_MSEC * 16 * 1024 * 1024 / total))
+    [[ $sleep -le 10 ]] && sleep=10
+    debug sleep "$sleep"
+    thres=$((total * KSM_THRES_COEF / 100))
+    if [[ $KSM_THRES_CONST -gt $thres ]]; then
+        thres=$KSM_THRES_CONST
+    fi
+    debug thres "$thres"
+
+		updDKR
+}
 
 KSMCTL () {
     case x$1 in
         xstop)
-            echo 0 > /sys/kernel/mm/ksm/run
+            if [[ 1 -eq $DOESKSMRUN ]]; then
+                echo 0 > /sys/kernel/mm/ksm/run
+                DOESKSMRUN=0
+            fi
             ;;
         xstart)
-            echo "$2" > /sys/kernel/mm/ksm/pages_to_scan
-            echo "$3" > /sys/kernel/mm/ksm/sleep_millisecs
-            echo 1 > /sys/kernel/mm/ksm/run
+            if [[ 0 -eq $DOESKSMRUN ]]; then
+                echo "$2" > /sys/kernel/mm/ksm/pages_to_scan
+                echo "$3" > /sys/kernel/mm/ksm/sleep_millisecs
+                echo 1 > /sys/kernel/mm/ksm/run
+                DOESKSMRUN=1
+            fi
             ;;
     esac
 }
@@ -85,7 +99,7 @@ committed_memory () {
 
 free_memory () {
     awk '/^(MemFree|Buffers|Cached):/ {free += $2}; END {print free}' \
-                /proc/meminfo
+        /proc/meminfo
 }
 
 increase_npages() {
@@ -100,12 +114,11 @@ increase_npages() {
     echo "$npages"
 }
 
-
 adjust () {
     local free committed
     free=$(free_memory)
     committed=$(committed_memory)
-    debug committed committed free "$free"
+    debug committed free "$free"
     if [[ $((committed + thres)) -lt $total && $free -gt $thres ]]; then
         KSMCTL stop
         debug "$((committed + thres)) < $total and free > $thres, stop ksm"
@@ -128,8 +141,11 @@ function nothing () {
     :
 }
 
+setup
+
 loop () {
     trap nothing SIGUSR1
+		trap setup SIGUSR2
     while true
     do
         sleep "$KSM_MONITOR_INTERVAL" &
@@ -140,6 +156,6 @@ loop () {
 
 PIDFILE=${PIDFILE-/var/run/ksmtune.pid}
 if touch "$PIDFILE"; then
-  loop &
-  echo $! > "$PIDFILE"
+    loop &
+    echo $! > "$PIDFILE"
 fi
